@@ -98,3 +98,23 @@ Background sampling regression checks create overlapping X11 windows and verify
 that only windows below the terminal are included, that obscured repaints and
 window movement refresh the sample, and that destroyed windows disappear. These
 checks require XComposite and XRender support in the build and X server.
+
+## Scrollback storage regression
+
+The suite compares retained glyph data with a reference array through repeated
+wraparound, growth after wrapping, oldest-row eviction, and newest-row pops.
+It also checks clearing and reuse. These checks prevent circular-buffer indexing
+errors from corrupting scrollback or the rows consumed by resize reflow. Existing
+scrolling, selection, history-limit, and reflow tests cover integration behavior.
+
+On 2026-12-04, `make` and `xvfb-run -a make check` passed with 218 checks and
+zero failures. `CC=clang Tests/check-compile.sh` also passed. The default compiler
+check invocation could not execute the configured `clang -std=gnu23` command
+as a single executable; selecting `CC=clang` avoids that script limitation.
+GCC and non-Linux backends were not tested for this change.
+
+An isolated storage microbenchmark of 200,000 append/evict pairs on prefilled
+histories measured the former array at 0.24, 2.45, and 24.09 seconds for limits
+of 500, 5,000, and 50,000 rows. The circular buffer took about 0.005 seconds
+at each limit. These timings isolate container operations with a reused object;
+they do not measure parser throughput, drawing, or end-to-end UI latency.
