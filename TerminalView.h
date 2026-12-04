@@ -17,7 +17,9 @@
 
 #import <AppKit/AppKit.h>
 #import "Terminal/TerminalParser_VT100.h"
+
 @class TerminalWallpaper;
+@class TerminalHistory;
 
 /** An independent interactive terminal. Screen and nonblocking PTY I/O use the
  * main run loop. */
@@ -25,7 +27,7 @@
 {
   TerminalParser_VT100 *_terminal;
   TerminalPosition _cursorPosition;
-  NSMutableArray *_history;
+  TerminalHistory *_history;
   NSMutableData *_pendingInput;
   NSUInteger _pendingInputOffset;
   BOOL _collectingDamage;

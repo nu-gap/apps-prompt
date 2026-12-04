@@ -70,6 +70,9 @@ test_assert (BOOL ok, NSString *message)
 - (NSPasteboard *)pasteboard;
 - (NSPasteboard *)selectionPasteboard;
 - (void)advanceBlink;
+- (int)pushLine:(int)columns cells:(const TerminalGlyph *)cells;
+- (int)popLine:(int)columns cells:(TerminalGlyph *)cells;
+- (void)clearHistory;
 - (void)poll:(NSTimer *)timer;
 
 @end
@@ -1197,6 +1200,59 @@ key_event (unichar key, NSUInteger modifiers)
 }
 
 static void
+test_history_storage (void)
+{
+  TerminalView *view = [[TerminalView alloc]
+      initWithFrame:NSMakeRect (0, 0, 640, 400)];
+  NSMutableArray *expected = [NSMutableArray array];
+  TerminalGlyph cell;
+  NSUInteger i, j, limit = 127;
+  BOOL ordered = YES;
+  memset (&cell, 0, sizeof (cell));
+  cell.width = 1;
+  [view setValue:[NSNumber numberWithUnsignedInteger:limit]
+         forKey:@"_scrollbackLimit"];
+  for (i = 0; i < 4000; i++)
+    {
+      /* Grow after wrapping, then alternate front eviction and back pops. */
+      if (i == 600)
+        {
+          limit = 513;
+          [view setValue:[NSNumber numberWithUnsignedInteger:limit]
+                 forKey:@"_scrollbackLimit"];
+        }
+      cell.chars[0] = i + 1;
+      [view pushLine:1 cells:&cell];
+      [expected addObject:[NSData dataWithBytes:&cell length:sizeof (cell)]];
+      if ([expected count] > limit)
+        [expected removeObjectAtIndex:0];
+      if (i % 7 == 0)
+        {
+          TerminalGlyph popped;
+          ordered = ordered && [view popLine:1 cells:&popped]
+              && memcmp (&popped, [[expected lastObject] bytes],
+                         sizeof (popped)) == 0;
+          [expected removeLastObject];
+        }
+      id history = [view valueForKey:@"_history"];
+      ordered = ordered && [history count] == [expected count];
+      for (j = 0; j < [expected count]; j++)
+        ordered = ordered && [[history objectAtIndex:j]
+                                  isEqual:[expected objectAtIndex:j]];
+    }
+  test_assert (ordered, @"History preserves every glyph across wraparound, "
+                        @"growth, oldest-row eviction and newest-row pops");
+  [view clearHistory];
+  test_assert ([[view valueForKey:@"_history"] count] == 0
+                   && ![view popLine:1 cells:&cell],
+               @"Clearing wrapped history leaves no rows to pop");
+  [view pushLine:1 cells:&cell];
+  test_assert ([view popLine:1 cells:&cell],
+               @"History can be reused after clearing");
+  RELEASE (view);
+}
+
+static void
 test_input_and_history (void)
 {
   TerminalTestView *view =
@@ -2000,6 +2056,7 @@ main (int argc, const char **argv)
   test_active_cursor ();
   test_terminal (directory);
   test_initial_size_and_programs (directory);
+  test_history_storage ();
   test_input_and_history ();
   test_preferences_and_rendering (directory);
   test_profiles (directory);

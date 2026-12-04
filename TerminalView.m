@@ -41,6 +41,101 @@
 #endif
 #endif
 
+/* Scrollback is a deque: output drops the oldest row, while resize reflow
+ * pops the newest row. Neither operation should move retained history. */
+@interface TerminalHistory : NSObject
+{
+  id *_lines;
+  NSUInteger _capacity, _count, _start;
+}
+
+- (NSUInteger)count;
+- (id)objectAtIndex:(NSUInteger)index;
+- (id)lastObject;
+- (void)addObject:(id)object;
+- (void)removeLastObject;
+- (void)removeObjectsInRange:(NSRange)range;
+- (void)removeAllObjects;
+
+@end
+
+@implementation TerminalHistory
+
+- (NSUInteger)count
+{
+  return _count;
+}
+
+- (id)objectAtIndex:(NSUInteger)index
+{
+  if (index >= _count)
+    [NSException raise:NSRangeException format:@"Invalid history index"];
+  return _lines[(_start + index) % _capacity];
+}
+
+- (id)lastObject
+{
+  return _count ? [self objectAtIndex:_count - 1] : nil;
+}
+
+- (void)addObject:(id)object
+{
+  if (_count == _capacity)
+    {
+      NSUInteger capacity = _capacity ? _capacity * 2 : 64;
+      id *lines = calloc (capacity, sizeof (id));
+      NSUInteger i;
+      if (!lines)
+        [NSException raise:NSMallocException format:@"Cannot grow history"];
+      for (i = 0; i < _count; i++)
+        lines[i] = _lines[(_start + i) % _capacity];
+      free (_lines);
+      _lines = lines;
+      _capacity = capacity;
+      _start = 0;
+    }
+  _lines[(_start + _count) % _capacity] = RETAIN (object);
+  _count++;
+}
+
+- (void)removeLastObject
+{
+  if (_count)
+    {
+      NSUInteger index = (_start + --_count) % _capacity;
+      DESTROY (_lines[index]);
+    }
+}
+
+- (void)removeObjectsInRange:(NSRange)range
+{
+  /* The only range deletion needed by scrollback is trimming its front. */
+  if (range.location != 0 || range.length > _count)
+    [NSException raise:NSRangeException format:@"Invalid history trim"];
+  NSUInteger i;
+  for (i = 0; i < range.length; i++)
+    {
+      DESTROY (_lines[_start]);
+      _start = (_start + 1) % _capacity;
+    }
+  _count -= range.length;
+}
+
+- (void)removeAllObjects
+{
+  [self removeObjectsInRange:NSMakeRange (0, _count)];
+  _start = 0;
+}
+
+- (void)dealloc
+{
+  [self removeAllObjects];
+  free (_lines);
+  DEALLOC;
+}
+
+@end
+
 @interface TerminalView (Private)
 
 - (void)copyToPasteboard:(NSPasteboard *)pasteboard;
@@ -145,7 +240,7 @@ static NSUInteger cleanup_count;
                                                    forKey:NSFontAttributeName]]
               .width);
       _cellHeight = ceil ([_font ascender] - [_font descender]);
-      _history = [[NSMutableArray alloc] init];
+      _history = [[TerminalHistory alloc] init];
       _pendingInput = [[NSMutableData alloc] init];
       CGFloat scrollerWidth = [NSScroller scrollerWidth];
       _historyScroller = [[NSScroller alloc]
@@ -535,7 +630,7 @@ static NSUInteger cleanup_count;
                                      length:columns * sizeof (*cells)]];
   if ([_history count] > _scrollbackLimit)
     {
-      [_history removeObjectAtIndex:0];
+      [_history removeObjectsInRange:NSMakeRange (0, 1)];
       _selectionStart = _selectionEnd = -1;
     }
   if (_scrollOffset)
